@@ -41,9 +41,9 @@ powershell -ExecutionPolicy Bypass -File scripts/installer/build-installer.ps1
 powershell -NoProfile -STA -ExecutionPolicy Bypass -File scripts/installer/test-desktop.ps1
 ```
 
-The build checks the pinned Node.js 22.18.0 x64 archive against the official
+The build checks the pinned Node.js 22.23.5 x64 archive against the official
 SHA-256 checksum, compiles the desktop app with the Windows .NET Framework 4 C#
-compiler, and creates `dist/installer/DeepDock-Harness-Bridge-Setup-0.2.1-x64.exe`.
+compiler, and creates `dist/installer/DeepDock-Harness-Bridge-Setup-0.2.2-x64.exe`.
 The UI smoke test uses an isolated temporary installation and configuration. It
 checks Start, Stop, token copy, Help, tray restore, legacy recovery with another
 runtime and token, other-port isolation, Exit, and installer shutdown. Screenshots are saved

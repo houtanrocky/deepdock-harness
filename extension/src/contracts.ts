@@ -39,7 +39,6 @@ export interface PanelState {
   enabled: boolean;
   status: string;
   run: unknown;
-  tools: { tools: ToolDefinition[] } | null;
   loopsLeft: number;
   loopLimit: number;
 }

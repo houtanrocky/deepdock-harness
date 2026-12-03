@@ -123,7 +123,14 @@ export const protocol = (() => {
         error.raw = text.slice(position);
         throw error;
       }
-      const parsed = parseJSON(text.slice(position, close.start).trim());
+      let parsed;
+      try { parsed = parseJSON(text.slice(position, close.start).trim()); }
+      catch (error) {
+        // A closing DSH marker does not complete an unfinished JSON header.
+        // Keep this distinct so the DOM adapter can wait for the final render.
+        if (end === undefined) error.code = 'E_INCOMPLETE_TOOL_JSON';
+        throw error;
+      }
       header = parsed.value;
       repaired = parsed.repaired;
       end = close.start;
@@ -190,7 +197,7 @@ export const protocol = (() => {
       } catch (error) {
         const close = nextClosing(text, wrapper.end, wrapper);
         const rendered = wasRendered(start, position > start ? position : close ? close.end : text.length);
-        errors.push({ block: blocks, ...(rendered ? { code: 'E_RENDERED_TOOL_TEXT' } : {}), message: rendered ? 'Tool text was changed by Markdown rendering. Regenerate the entire tool block inside a fenced text code block.' : error.message, raw: error.raw || text.slice(wrapper.end, close ? close.start : text.length) });
+        errors.push({ block: blocks, ...(rendered ? { code: 'E_RENDERED_TOOL_TEXT' } : error.code ? { code: error.code } : {}), message: rendered ? 'Tool text was changed by Markdown rendering. Regenerate the entire tool block inside a fenced text code block.' : error.message, raw: error.raw || text.slice(wrapper.end, close ? close.start : text.length) });
         // Skip a rejected, closed block so marker literals inside malformed
         // arguments cannot masquerade as extra calls. Any error rejects the turn.
         position = Math.max(position, close ? close.end : wrapper.end);

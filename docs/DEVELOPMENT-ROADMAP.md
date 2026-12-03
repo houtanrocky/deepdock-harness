@@ -65,6 +65,17 @@ wrapper variants receive ordinary tool validation and recovery, and saved tasks
 falsely completed on tool markup offer Resume without replaying the proposal. See
 [the October 25 log analysis](LOG-ANALYSIS-2026-10-25.md).
 
+Unfinished JSON headers also receive the rendering grace period when a closing
+DSH marker is already visible. Recovery explains missing outer braces and includes
+a complete fenced example, using raw arguments for commands to preserve Windows
+paths. Invalid fragments remain unexecuted; repeated failures retain the bounded
+retry limit and saved history for Resume. Capture diagnostics describe observed
+incomplete text without assuming whether generation or rendering caused it.
+Literal code inside interactive containers and syntax-highlighting elements is
+preserved even when those elements have button roles. Code toolbars remain
+excluded. Captures save DOM and code-block character counts before and after
+filtering, and parser rejections include those diagnostics automatically.
+
 After project instructions, prioritize the patch tool and managed terminal
 sessions. Follow those with structured test results and completion checks, so
 editing and verification become dependable before adding broader integrations.

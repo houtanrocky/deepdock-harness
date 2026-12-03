@@ -1,9 +1,9 @@
 {
-  "extensionVersion": "0.2.3",
+  "extensionVersion": "0.2.4",
   "titleMatchesPackage": true,
   "summaryMatchesPackage": true,
   "summaryCharacters": 84,
-  "descriptionCharacters": 3451,
+  "descriptionCharacters": 3702,
   "assets": [
     {
       "file": "extension/store-icon-128.png",
@@ -24,8 +24,8 @@
       "bitsPerChannel": 8,
       "channels": 3,
       "alpha": false,
-      "bytes": 157532,
-      "sha256": "76e125d3435bc8d2bd5faeccd647ad6927ed973c7fefaeae4fbfbba0d5c875f5"
+      "bytes": 159215,
+      "sha256": "5cfa8b7f0dbc92931c6f7ec59c525090dca1ef50a894664bdcb4894cd1b5140c"
     },
     {
       "file": "screenshots/02-review-file-diffs.jpg",
@@ -35,8 +35,8 @@
       "bitsPerChannel": 8,
       "channels": 3,
       "alpha": false,
-      "bytes": 161455,
-      "sha256": "a47cb6127caf99eeef1ee7b29c33d88a101eb5d5aa17d8d35683d15443842c65"
+      "bytes": 158284,
+      "sha256": "fbdc13e161b80e6eda7ca94788d9b511ca50461f87b8917d93a746c2e9074b43"
     },
     {
       "file": "screenshots/03-permission-controls.jpg",
@@ -46,8 +46,8 @@
       "bitsPerChannel": 8,
       "channels": 3,
       "alpha": false,
-      "bytes": 145587,
-      "sha256": "b3df6be74950abfd02c1988b792cf30992055a2ecc489f53f570a8491486a124"
+      "bytes": 156358,
+      "sha256": "f16265aa53ddf282cf0fd7a5ab9508ca79b054568f360029c6b3c5c7c04142be"
     },
     {
       "file": "screenshots/04-resume-work.jpg",
@@ -57,8 +57,8 @@
       "bitsPerChannel": 8,
       "channels": 3,
       "alpha": false,
-      "bytes": 155493,
-      "sha256": "e4f06b2b9d158271e3c8bad41e6abec7600eedc7ef07d8c35bf3b5c87b20758c"
+      "bytes": 162160,
+      "sha256": "df6d4ca96aea4e2652c176da32f86f2eaa293f93ce778bc24dc422b06f9c09c6"
     },
     {
       "file": "screenshots/05-local-bridge-setup.jpg",
@@ -68,8 +68,8 @@
       "bitsPerChannel": 8,
       "channels": 3,
       "alpha": false,
-      "bytes": 132934,
-      "sha256": "f35b5d9be73c47173d943ebd38b0e966ad5bde69d3993cbf86ed5f2e70148bdb"
+      "bytes": 164927,
+      "sha256": "6e5d4353600a3b9004dedc2225330bfce3335e7f093d6909fad3e00c824478be"
     },
     {
       "file": "promotional/small-promo-440x280.jpg",

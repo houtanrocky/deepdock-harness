@@ -9,6 +9,7 @@ WHAT YOU CAN DO
 - Check the result: run local commands and review their output alongside the task.
 - Work with Git and GitHub: inspect changes, stage files, commit, configure a remote, and publish to an explicit repository using your existing authentication.
 - Keep track of the task: see tool explanations, results, errors, changed files, and the remaining iteration budget.
+- Use a panel that follows your browser's light or dark preference, adapts to narrow screens, and keeps bridge errors visible in Settings.
 - Continue unfinished work: saved conversation checkpoints let you explicitly resume after a reload. Requests with uncertain outcomes pause for review rather than silently replaying changes.
 - Optionally hand off a self-contained plan to a separately installed local DeepSeek Harness agent.
 
@@ -21,11 +22,11 @@ Direct file tools validate configured workspace paths. Full access permits unres
 GET STARTED
 
 1. Install the companion Windows bridge from the project website and choose a project folder.
-2. Copy its local pairing token into the extension's Settings.
-3. Open chat.deepseek.com and select Test connection, then Enable agent.
+2. Open DeepDock Harness Bridge from the Windows Start menu. Click Start bridge and Copy token.
+3. Open chat.deepseek.com, paste the token in the extension's Settings, and save. Select Test connection, then Enable agent.
 4. Send a task in DeepSeek's normal chat composer. Start with a small read-only task, then try a focused edit and a check.
 
-The bridge is a separate installation and currently targets Windows x64. A DeepSeek account and access to DeepSeek Chat are required. Git features require Git; GitHub features use your existing Git and GitHub CLI authentication. Optional agent handoff requires its own runtime and provider credentials.
+The bridge is a separate installation for Windows x64. Use bridge installer 0.2.2 for this release. A DeepSeek account and access to DeepSeek Chat are required. Git features require Git; GitHub features use your existing Git and GitHub CLI authentication. Optional agent handoff requires its own runtime and provider credentials.
 
 DATA AND PRIVACY
 

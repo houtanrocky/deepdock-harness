@@ -84,7 +84,28 @@ export function createDeepSeekAdapter({ platform, getCustomSelectors, selectors,
     // Reconstruct block boundaries while keeping PRE contents byte-for-byte. Code
     // toolbars are UI controls, not model output, and must not enter the parser.
     const clone = el.cloneNode(true);
-    clone.querySelectorAll('ds_safety, ds-safety, button, [role="button"], .ds-code-block-banner, [data-testid="code-toolbar"], [data-role="reasoning"], [data-testid="reasoning"], .ds-think-content').forEach((node) => node.remove());
+    const beforeCode = Array.from(clone.querySelectorAll('pre'));
+    const capture = {
+      domChars: clone.textContent.length, preCountBefore: beforeCode.length,
+      preCharsBefore: beforeCode.reduce((total, node) => total + node.textContent.length, 0),
+      removedNodes: 0, removedChars: 0, preservedCodeControls: 0,
+    };
+    clone.querySelectorAll('ds_safety, ds-safety, button, [role="button"], .ds-code-block-banner, [data-testid="code-toolbar"], [data-role="reasoning"], [data-testid="reasoning"], .ds-think-content').forEach((node) => {
+      if (!clone.contains(node)) return;
+      // Syntax highlighting and interactive code containers can themselves have
+      // button roles. Removing those nodes drops visible code before PRE is read.
+      // Explicit toolbars, reasoning and safety metadata still stay excluded.
+      if (node.matches('button, [role="button"]') && !node.closest('.ds-code-block-banner, [data-testid="code-toolbar"], ds_safety, ds-safety, [data-role="reasoning"], [data-testid="reasoning"], .ds-think-content') && (node.closest('pre, code') || node.querySelector('pre'))) {
+        capture.preservedCodeControls++;
+        return;
+      }
+      capture.removedNodes++;
+      capture.removedChars += node.textContent.length;
+      node.remove();
+    });
+    const afterCode = Array.from(clone.querySelectorAll('pre'));
+    capture.preCountAfter = afterCode.length;
+    capture.preCharsAfter = afterCode.reduce((total, node) => total + node.textContent.length, 0);
     const renderedRanges = [];
     function read(node, offset = 0) {
       if (node.nodeType === 3) return node.nodeValue;
@@ -117,7 +138,7 @@ export function createDeepSeekAdapter({ platform, getCustomSelectors, selectors,
     }
     const text = read(clone);
     const leading = text.length - text.trimStart().length;
-    return { raw: text.trim(), renderedRanges: renderedRanges.map(({ start, end }) => ({ start: start - leading, end: end - leading })) };
+    return { raw: text.trim(), renderedRanges: renderedRanges.map(({ start, end }) => ({ start: start - leading, end: end - leading })), capture };
   }
   function assistantText(el) { return assistantCapture(el).raw; }
   function assistantSnapshot() {
@@ -153,7 +174,7 @@ export function createDeepSeekAdapter({ platform, getCustomSelectors, selectors,
       let settleTimer;
       let continuationCount = 0;
       const clickedContinuations = new WeakMap();
-      const previousIndicators = completionIndicators(document);
+      const previousIndicators = baseline.indicators || completionIndicators(document);
       const inactiveIndicators = new Set();
       const streamingTransitions = new Set();
       const observer = new MutationObserver((records) => inspect(records));
@@ -206,7 +227,7 @@ export function createDeepSeekAdapter({ platform, getCustomSelectors, selectors,
           // a terminal signal AND settled text; elapsed time alone never finishes
           // a response. Ignore panel mutations that do not change this snapshot.
           if (candidate?.el === current.el && candidate.raw === current.raw && JSON.stringify(candidate.renderedRanges) === JSON.stringify(current.renderedRanges)) return;
-          const incomplete = protocol.parse(current.raw).errors.some((error) => error.code !== 'E_UNSUPPORTED_TOOL_FORMAT' && /incomplete|closing|framing|placeholder|invalid raw argument name|expected a JSON object after the opening DSH marker/i.test(error.message));
+          const incomplete = protocol.parse(current.raw).errors.some((error) => error.code === 'E_INCOMPLETE_TOOL_JSON' || (error.code !== 'E_UNSUPPORTED_TOOL_FORMAT' && /incomplete|closing|framing|placeholder|invalid raw argument name|expected a JSON object after the opening DSH marker/i.test(error.message)));
           const settleMs = incomplete ? incompleteRenderGrace : 250;
           candidate = { ...current, since: Date.now() }; clearTimeout(settleTimer);
           settleTimer = setTimeout(() => {
@@ -220,6 +241,7 @@ export function createDeepSeekAdapter({ platform, getCustomSelectors, selectors,
                 capturedAt: new Date().toISOString(), settleMs, domStableMs: Date.now() - candidate.since,
                 incompleteAfterGrace: incomplete, source: latest.el.tagName.toLowerCase() + (latest.el.className ? '.' + String(latest.el.className).trim().replace(/\s+/g, '.') : ''),
                 messageKey: latest.el.getAttribute('data-virtual-list-item-key') || null,
+                capture: latest.capture,
               } });
             } catch (error) { finish(error); }
           }, settleMs);

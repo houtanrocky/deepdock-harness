@@ -91,7 +91,11 @@ export function renderActivity(document, state) {
 
   const current = document.getElementById('dshpro-current-action');
   const pending = [...model.rows].reverse().find((row) => row.kind === 'tool' && ['running', 'approval'].includes(row.status));
-  if (current) current.textContent = clean(state.run ? pending ? `${badges[pending.status]} · ${pending.summary || pending.title}` : state.status : state.checkpoint?.stage === 'completed' ? 'Task complete' : state.checkpoint?.inProgress ? 'Task paused · review the steps before resuming' : 'Ready for a task');
+  if (current) {
+    const text = clean(state.run ? pending ? `${badges[pending.status]} · ${pending.summary || pending.title}` : state.status : state.checkpoint?.stage === 'completed' ? 'Task complete' : state.checkpoint?.inProgress ? 'Task paused · review the steps before resuming' : '');
+    current.hidden = !text;
+    if (current.textContent !== text) current.textContent = text;
+  }
   const changes = document.getElementById('dshpro-file-changes');
   const changeSignature = JSON.stringify(model.changes);
   if (changes && view.changeSignature !== changeSignature) {
@@ -126,9 +130,10 @@ export function renderActivity(document, state) {
     view.limit += model.rows.length - view.rowCount;
   }
   view.firstKey = firstKey; view.rowCount = model.rows.length;
-  const fragment = document.createDocumentFragment();
+  const children = [];
   if (model.rows.length > view.limit) {
-    const earlier = node('button', 'dshpro-text-btn', `Show earlier activity (${model.rows.length - view.limit})`);
+    const earlier = view.earlier ||= node('button', 'dshpro-text-btn');
+    earlier.textContent = `Show earlier activity (${model.rows.length - view.limit})`;
     earlier.type = 'button';
     earlier.onclick = () => {
       const height = root.scrollHeight;
@@ -137,24 +142,40 @@ export function renderActivity(document, state) {
       renderActivity(document, state);
       root.scrollTop = scroll + root.scrollHeight - height;
     };
-    fragment.append(earlier);
+    children.push(earlier);
   }
   const visible = model.rows.slice(-view.limit);
   const keep = new Set();
+  let summaryToFocus;
   for (const row of visible) {
     keep.add(row.key);
     const signature = JSON.stringify(row);
     let card = view.nodes.get(row.key);
     if (!card || view.signatures.get(row.key) !== signature) {
+      const active = document.activeElement;
+      const focusedSummary = active?.tagName === 'SUMMARY' && card?.contains(active) ? active.textContent : null;
       const expanded = new Set([...card?.querySelectorAll('details[open]') || []].map((item) => item.querySelector('summary').textContent));
+      const previous = card;
       card = renderRow(row);
-      card.querySelectorAll('details').forEach((item) => { item.open = expanded.has(item.querySelector('summary').textContent); });
+      card.querySelectorAll('details').forEach((item) => {
+        const summary = item.querySelector('summary');
+        item.open = expanded.has(summary.textContent);
+        if (summary.textContent === focusedSummary) summaryToFocus = summary;
+      });
+      previous?.replaceWith(card);
       view.nodes.set(row.key, card); view.signatures.set(row.key, signature);
     }
-    fragment.append(card);
+    children.push(card);
   }
   for (const key of view.nodes.keys()) if (!keep.has(key)) { view.nodes.delete(key); view.signatures.delete(key); }
-  if (!model.rows.length) fragment.append(node('p', 'dshpro-history-empty', 'Your task, assistant updates, and tool results will appear here.'));
-  root.replaceChildren(fragment);
+  if (!model.rows.length) children.push(view.empty ||= node('p', 'dshpro-history-empty', 'Your task, assistant updates, and tool results will appear here.'));
+  const retained = new Set(children);
+  for (const child of [...root.children]) if (!retained.has(child)) child.remove();
+  let next = root.firstElementChild;
+  for (const child of children) {
+    if (child === next) next = next.nextElementSibling;
+    else root.insertBefore(child, next);
+  }
   root.scrollTop = follow ? root.scrollHeight : previousScroll;
+  summaryToFocus?.focus({ preventScroll: true });
 }

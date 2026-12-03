@@ -23,6 +23,8 @@ export class FixtureBridge {
   toolErrors = new Map<string, { code: string; message: string; extra?: Record<string, unknown> }>();
   toolDelayMs = 0;
   projectInstructions = false;
+  toolDefinitions: unknown[] = TOOL_DEFS;
+  handoffAvailable = true;
   instructionFiles = new Map<string, string>();
   requests: string[] = [];
   handoffStatus = 'done';
@@ -33,8 +35,8 @@ export class FixtureBridge {
     response.setHeader('Content-Type', 'application/json');
     const send = (data: unknown, status = 200) => { response.writeHead(status); response.end(JSON.stringify(data)); };
     if (request.headers.authorization !== `Bearer ${TOKEN}`) return send({ ok: false, error: { message: 'Invalid bridge token' } }, 401);
-    if (request.url === '/health') return send({ ok: true, name: 'dsh-pro', allowedRoots: ['C:/fixture', 'C:/second-workspace'], dsh: { binFound: true }, buildId: 'fixture-browser-build', capabilities: { projectInstructions: this.projectInstructions } });
-    if (request.url === '/tools') return send({ ok: true, tools: TOOL_DEFS });
+    if (request.url === '/health') return send({ ok: true, name: 'dsh-pro', allowedRoots: ['C:/fixture', 'C:/second-workspace'], dsh: { binFound: true, available: this.handoffAvailable, reason: 'Missing provider credentials' }, buildId: 'fixture-browser-build', capabilities: { projectInstructions: this.projectInstructions } });
+    if (request.url === '/tools') return send({ ok: true, tools: this.toolDefinitions });
     if (request.url === '/instructions') {
       const chunks = [];
       for await (const chunk of request) chunks.push(chunk);

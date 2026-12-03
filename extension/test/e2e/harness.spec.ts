@@ -176,7 +176,7 @@ test('a legacy task falsely completed on DSH_TOOL offers Resume and regenerates 
   await expect(chat.locator('#dshpro-timeline')).toContainText('Unexecuted tool markup');
   await queue(chat, [{ html: '<DSH_TOOL>{"tool":"dsh_bash","args":{"command":"echo cleanup"}</DSH_TOOL>' }, { html: '<DSH_TOOL>{"tool":"dsh_bash","args":{"command":"echo cleanup"}}</DSH_TOOL>' }, 'Cleanup verified.']);
   await chat.locator('#dshpro-resume').click();
-  await expect.poll(() => bridge.calls.map((call) => call.tool)).toEqual(['dsh_bash']);
+  await expect.poll(() => bridge.calls.map((call) => call.tool), { timeout: 25000 }).toEqual(['dsh_bash']);
   await complete(chat, worker);
   expect((await checkpoint(chat, worker)).iterationCount).toBe(28);
   expect(bridge.calls[0].args.command).toBe('echo cleanup');
@@ -203,6 +203,7 @@ test('conversation history explains live steps, shows file diffs and output, and
   await expect(firstStep.locator('.dshpro-step-badge')).toHaveText('Running');
   await firstStep.getByText('Arguments', { exact: true }).click();
   await complete(chat, worker);
+  await expect(firstStep.getByText('Arguments', { exact: true })).toBeFocused();
   await expect(firstStep.locator('details').first()).toHaveAttribute('open', '');
   await expect(timeline.locator('.dshpro-step-badge')).toHaveText(['Succeeded', 'Succeeded', 'Succeeded']);
   await expect(timeline).toContainText('I will inspect the current greeting.');
@@ -329,10 +330,42 @@ test('a rejected token keeps connection recovery in Settings', async ({ chat }) 
   await chat.getByRole('button', { name: 'Save settings' }).click();
   await chat.getByRole('button', { name: 'Test connection', exact: true }).click();
   await expect(chat.locator('#dshpro-settings')).toBeVisible();
+  await expect(chat.locator('#dshpro-connection-feedback')).toContainText('Token rejected');
+  await expect(chat.locator('#dshpro-connection-feedback')).toBeVisible();
   await expect(chat.getByLabel('Bridge token', { exact: true })).toBeFocused();
   await chat.getByRole('tab', { name: 'Agent', exact: true }).click();
   await expect(chat.locator('#dshpro-phase')).toContainText('Token rejected');
   await expect(chat.locator('#dshpro-setup')).toBeVisible();
+});
+
+test('tool count matches the agent catalog and connection recovers after an unusable catalog', async ({ chat, bridge }) => {
+  const definitions = bridge.toolDefinitions;
+  const connection = chat.locator('#dshpro-connection');
+  const count = chat.locator('#dshpro-tool-count');
+  const testConnection = chat.getByRole('button', { name: 'Test connection', exact: true });
+  await expect(count).toHaveText(`${definitions.length} tools available`);
+
+  bridge.handoffAvailable = false;
+  await testConnection.click();
+  await expect(count).toHaveText(`${definitions.length - 1} tools available`);
+  await enable(chat);
+  const prompt = await chat.evaluate(() => (window as any).fixture.sent[0]);
+  expect(prompt).toContain('- dsh_read:');
+  expect(prompt).not.toContain('- dsh_handoff:');
+
+  bridge.toolDefinitions = [];
+  await testConnection.click();
+  await expect(connection).toHaveText('OFFLINE');
+  await expect(chat.locator('#dshpro-phase')).toContainText('The bridge has no available tools.');
+
+  bridge.toolDefinitions = [null];
+  await testConnection.click();
+  await expect(chat.locator('#dshpro-phase')).toContainText('The bridge returned invalid tool definitions.');
+
+  bridge.toolDefinitions = definitions;
+  await testConnection.click();
+  await expect(connection).toHaveText('CONNECTED');
+  await expect(count).toHaveText(`${definitions.length - 1} tools available`);
 });
 
 test('packaged extension drives the semantic chat, repairs JSON, and records sequential tools', async ({ chat, bridge, worker }) => {
@@ -460,6 +493,51 @@ test('a complete dsh_tree rendered after its footer is captured intact without a
   expect(saved.conversationHistory.some((entry: any) => entry.kind === 'parse-error')).toBe(false);
 });
 
+test('a missing outer JSON brace waits for the final render before executing or consuming a retry', async ({ chat, bridge, worker }) => {
+  await enable(chat);
+  const command = String.raw`dir /s /b src\main\java\com\example\taskmanager`;
+  const full = tool('dsh_bash', { command });
+  const partial = full.replace('}}\u27e6/DSH\u27e7', '}\u27e6/DSH\u27e7');
+  await queue(chat, [
+    { html: `<pre><code>${full}</code></pre>`, partial, delay: 250, renderDelay: 1400 },
+    'Inspected the Java project.',
+  ]);
+  await submit(chat, 'Inspect the Java project');
+  await chat.waitForFunction(() => (window as any).fixture.sent.length === 2 && !(window as any).fixture.generating);
+  await chat.waitForTimeout(700);
+  expect(bridge.calls).toHaveLength(0);
+  await expect(chat.locator('#dshpro-parser-error')).toBeHidden();
+  expect((await checkpoint(chat, worker)).conversationHistory.some((entry: any) => entry.kind === 'parse-error')).toBe(false);
+  await complete(chat, worker);
+  expect(bridge.applied.map((call) => call.args.command)).toEqual([command]);
+  const saved = await checkpoint(chat, worker);
+  expect(saved.conversationHistory.some((entry: any) => entry.kind === 'parse-error')).toBe(false);
+  expect(saved.conversationHistory.find((entry: any) => entry.tool_calls?.[0]?.tool === 'dsh_bash').raw).toBe(full);
+});
+
+test('an unfinished command header that remains after grace recovers through a complete raw block', async ({ chat, bridge, worker }) => {
+  await enable(chat);
+  const command = String.raw`dir /s /b src\main\java\com\example\taskmanager`;
+  const partial = tool('dsh_bash', { command }).replace('}}\u27e6/DSH\u27e7', '}\u27e6/DSH\u27e7');
+  const corrected = ['\u27e6DSH\u27e7', '{"tool":"dsh_bash","args":{}}', '\u27e6DSH:ARG:command\u27e7', command, '\u27e6/DSH:ARG:command\u27e7', '\u27e6/DSH\u27e7'].join('\n');
+  await queue(chat, [partial, { html: `<pre><code>${corrected}</code></pre>` }, 'Inspected the Java project.']);
+  await submit(chat, 'Inspect the Java project');
+  await complete(chat, worker, 30_000);
+  expect(bridge.applied.map((call) => call.args.command)).toEqual([command]);
+  const saved = await checkpoint(chat, worker);
+  const rejected = saved.conversationHistory.find((entry: any) => entry.parseErrors?.length);
+  expect(rejected.raw).toBe(partial);
+  expect(rejected.parseErrors[0].code).toBe('E_INCOMPLETE_TOOL_JSON');
+  expect(rejected.completion.incompleteAfterGrace).toBe(true);
+  expect(rejected.completion.domStableMs).toBeGreaterThanOrEqual(7900);
+  const recovery = saved.conversationHistory.find((entry: any) => entry.kind === 'parse-error');
+  expect(recovery.content).toContain('including the outer tool object');
+  expect(recovery.content).toContain('\u27e6DSH:ARG:command\u27e7');
+  await expect(chat.locator('#dshpro-parser-error pre')).toContainText('DOM capture diagnostics:');
+  await expect(chat.locator('#dshpro-log')).toContainText('DOM capture diagnostics:');
+  expect(saved.retryCount).toBe(0);
+});
+
 test('Continue collects successive segments before executing a complete tool call once', async ({ chat, bridge, worker }) => {
   await enable(chat);
   const full = tool('dsh_write', { path: 'continued.txt', content: 'The entire continued response.' });
@@ -489,13 +567,15 @@ test('Continue collects successive segments before executing a complete tool cal
 
 test('Continue waits for an enabled control and captures the full prose response', async ({ chat, bridge, worker }) => {
   await enable(chat);
-  await queue(chat, [{ text: 'A partial answer.', continueLabel: 'Continue generating', continueEnableDelay: 900,
+  await queue(chat, [{ text: 'A partial answer.', continueLabel: 'Continue generating', continueDisabled: true,
     continuation: { text: 'A partial answer. Here is the rest of the answer.' } }]);
   await submit(chat);
-  await expect(chat.getByRole('button', { name: 'Continue generating', exact: true })).toBeDisabled();
+  const control = chat.getByRole('button', { name: 'Continue generating', exact: true });
+  await expect(control).toBeDisabled();
   await chat.waitForTimeout(400);
   expect((await checkpoint(chat, worker)).stage).not.toBe('completed');
   expect(await chat.evaluate(() => (window as any).fixture.continueClicks)).toEqual([]);
+  await control.evaluate((button: HTMLButtonElement) => { button.disabled = false; });
   await complete(chat, worker);
   const saved = await checkpoint(chat, worker);
   expect(saved.conversationHistory.filter((entry: any) => entry.role === 'assistant').at(-1).raw).toBe('A partial answer. Here is the rest of the answer.');
@@ -560,6 +640,26 @@ test('assistant extraction includes sibling code blocks and chooses the newest m
   await expect(chat.locator('#dshpro-parser-error')).toBeHidden();
 });
 
+test('interactive code containers and highlighted code are captured without stripping tool arguments', async ({ chat, bridge, worker }) => {
+  await enable(chat);
+  const first = tool('dsh_bash', { command: 'mvn -q compile' });
+  const second = tool('dsh_read', { path: 'pom.xml' });
+  await queue(chat, [
+    { html: `<div role="button" tabindex="0"><div class="ds-code-block-banner">text<button>Copy</button></div><pre><code>${first}</code></pre></div>` },
+    { html: `<pre><code>${second.slice(0, 18)}<span role="button">${second.slice(18)}</span></code></pre>` },
+    'Compiled and inspected.',
+  ]);
+  await submit(chat, 'Compile and inspect the project');
+  await complete(chat, worker, 20_000);
+  expect(bridge.applied.map((call) => call.tool)).toEqual(['dsh_bash', 'dsh_read']);
+  const saved = await checkpoint(chat, worker);
+  expect(saved.conversationHistory.some((entry: any) => entry.kind === 'parse-error')).toBe(false);
+  const captures = saved.conversationHistory.filter((entry: any) => entry.tool_calls?.length);
+  expect(captures.map((entry: any) => entry.raw)).toEqual([first, second]);
+  expect(captures.map((entry: any) => entry.completion.capture.preservedCodeControls)).toEqual([1, 1]);
+  expect(captures.map((entry: any) => entry.completion.capture.preCharsAfter)).toEqual([first.length, second.length]);
+});
+
 test('permission settings persist and denial prevents requests while allow-once confirms exactly once', async ({ chat, bridge, worker }) => {
   await chat.getByLabel('Permissions', { exact: true }).selectOption('always');
   await expect.poll(() => worker.evaluate(async () => (await chrome.storage.local.get('permissionMode')).permissionMode)).toBe('always');
@@ -569,6 +669,7 @@ test('permission settings persist and denial prevents requests while allow-once 
   await queue(chat, [tool('dsh_read', { path: 'a.txt' }), 'Denied; no file was read.']);
   await submit(chat);
   await expect(chat.getByRole('alertdialog')).toBeVisible();
+  await expect(chat.getByRole('button', { name: 'Deny', exact: true })).toBeFocused();
   await expect(chat.getByLabel('Permissions', { exact: true })).toBeDisabled();
   expect(bridge.calls).toHaveLength(0);
   await chat.getByRole('button', { name: 'Deny', exact: true }).click();
@@ -749,9 +850,9 @@ test('first-send navigation moves the durable checkpoint to the permanent conver
   expect(await worker.evaluate(async () => (await chrome.storage.local.get('dshpro:conversation:https://chat.deepseek.com/'))['dshpro:conversation:https://chat.deepseek.com/'])).toBeUndefined();
 });
 
-test('attachment-only submission is observed once and not resent', async ({ chat, bridge, worker }) => {
+test('an immediate attachment-only response is observed once and not resent', async ({ chat, bridge, worker }) => {
   await enable(chat);
-  await queue(chat, [tool('dsh_read', { path: 'attachment-task.txt' }), 'Attached task finished.']);
+  await queue(chat, [{ text: tool('dsh_read', { path: 'attachment-task.txt' }), instant: true }, 'Attached task finished.']);
   await chat.evaluate(() => {
     (window as any).fixture.nativeAttachment = true;
     document.querySelector('.ds-button--primary.ds-button--circle')!.classList.remove('ds-button--disabled');
@@ -827,15 +928,40 @@ test('modern panel supports labeled settings, keyboard collapse, validation, and
   await chat.getByRole('button', { name: 'Collapse panel' }).focus();
   await chat.keyboard.press('Enter');
   await expect(chat.locator('#dshpro-body')).toBeHidden();
+  await expect(chat.locator('#dshpro-footer')).toBeHidden();
+  await expect(chat.locator('#dshpro-header-status')).toHaveText('Bridge connected');
   await chat.getByRole('button', { name: 'Expand panel' }).press('Enter');
   await expect(chat.locator('#dshpro-body')).toBeVisible();
-  await chat.screenshot({ path: info.outputPath('panel-desktop.png') });
+  const panel = chat.locator('#dshpro-panel');
+  await chat.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
+  await expect(panel).toHaveCSS('color-scheme', 'dark');
+  await panel.screenshot({ path: info.outputPath('panel-desktop.png') });
   await chat.setViewportSize({ width: 360, height: 740 });
-  const box = await chat.locator('#dshpro-panel').boundingBox();
+  await chat.emulateMedia({ colorScheme: 'light' });
+  await expect(panel).toHaveCSS('color-scheme', 'light');
+  const box = await panel.boundingBox();
   expect(box!.x).toBeGreaterThanOrEqual(0);
   expect(box!.x + box!.width).toBeLessThanOrEqual(360);
   expect(box!.y + box!.height).toBeLessThanOrEqual(740);
-  await chat.screenshot({ path: info.outputPath('panel-mobile.png') });
+  expect(box!.height).toBeLessThan(740 * 0.73);
+  await panel.screenshot({ path: info.outputPath('panel-mobile.png') });
+  await chat.setViewportSize({ width: 320, height: 480 });
+  await chat.getByRole('tab', { name: 'Agent', exact: true }).focus();
+  await chat.keyboard.press('ArrowRight');
+  await expect(chat.getByRole('tab', { name: 'Settings', exact: true })).toBeFocused();
+  await chat.keyboard.press('Tab');
+  await expect(chat.getByLabel('Bridge token', { exact: true })).toBeFocused();
+  await chat.getByRole('button', { name: 'Diagnostics' }).click();
+  await expect(chat.locator('#dshpro-debug summary')).toBeFocused();
+  await expect(chat.locator('#dshpro-debug')).toHaveAttribute('open', '');
+  await expect(chat.locator('#dshpro-log')).toContainText('Current assistant DOM');
+  expect(await panel.evaluate((element) => element.scrollWidth)).toBeLessThanOrEqual(304);
+  const composer = chat.locator('textarea').first();
+  await composer.evaluate((input) => Object.assign(input.style, { position: 'fixed', top: '265px', left: '12px', width: '296px' }));
+  await expect.poll(async () => {
+    const [panelBox, composerBox] = await Promise.all([panel.boundingBox(), composer.boundingBox()]);
+    return panelBox!.y + panelBox!.height <= composerBox!.y - 7;
+  }).toBe(true);
 });
 
 test('content reinjection disposes old listeners and keeps a single working harness', async ({ chat, extension, bridge, worker }) => {

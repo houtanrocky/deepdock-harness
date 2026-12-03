@@ -1,12 +1,16 @@
 # Changelog
 
-## Unreleased
+## 0.2.4
 
 - Add a configurable tool-result delay, defaulting to two seconds, with cancellable waiting and saved-result recovery on Resume.
 - Increase the default iteration limit to 30 while preserving explicitly saved limits.
 - Add `/init` to inspect a workspace or subproject and create or carefully update its `AGENTS.md`.
 - Automatically load and refresh applicable root and nested project instructions before coding actions, including after Resume.
 - Add the read-only `dsh_instructions` tool and preserve the agreed feature priorities in the development roadmap.
+- Refresh the panel with light and dark themes, responsive sizing, visible connection errors, and keyboard focus for approvals and history.
+- Preserve literal code in rendered DeepSeek messages and recover from incomplete JSON tool headers.
+- Capture fast attachment-only replies without resending the attachment, and report only tools the agent can use.
+- Release the updated Windows desktop companion with tray controls, explicit Start and Stop, and pairing-token reuse.
 
 ## 0.2.3 — 2026-10-24
 

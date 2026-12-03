@@ -1,6 +1,6 @@
 [CmdletBinding()]
 param(
-    [string]$NodeVersion = '22.18.0',
+    [string]$NodeVersion = '22.23.5',
     [string]$InnoCompiler = 'ISCC.exe'
 )
 $ErrorActionPreference = 'Stop'

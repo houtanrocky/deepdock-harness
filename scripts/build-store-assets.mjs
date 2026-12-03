@@ -10,9 +10,9 @@ const kit = path.join(project, 'chrome-web-store-submission');
 const svg = await fs.readFile('extension/src/assets/logo.svg', 'utf8');
 const glyph = svg.match(/<g[^>]*>([\s\S]*?)<\/g>/)[1];
 const inlineMark = '<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">' + glyph + '</svg>';
-const browser = await chromium.launch({ headless: true });
+const browser = process.argv.includes('--screenshots') ? null : await chromium.launch({ headless: true });
 
-try {
+if (browser) try {
   const page = await browser.newPage();
   for (const size of [16, 48, 128]) {
     await page.setViewportSize({ width: size, height: size });
@@ -65,7 +65,7 @@ bridge.toolData.set('dsh_edit', { file: 'app.js', replaced: 1, sha256: 'example-
 bridge.toolData.set('dsh_bash', { stdout: 'Greeting check passed.', stderr: '', exitCode: 0 });
 await bridge.start();
 const extensionPath = path.join(project, '.output/chrome-mv3');
-const context = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, args: ['--disable-extensions-except=' + extensionPath, '--load-extension=' + extensionPath] });
+const context = await chromium.launchPersistentContext('', { channel: 'chromium', headless: true, viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1, colorScheme: 'dark', args: ['--disable-extensions-except=' + extensionPath, '--load-extension=' + extensionPath] });
 const sourceHtml = await fs.readFile('extension/test/fixtures/deepseek-dom.html', 'utf8');
 const captures = [];
 
@@ -74,15 +74,21 @@ try {
   await worker.evaluate((settings) => chrome.storage.local.set(settings), { token: TOKEN, baseUrl: bridge.baseUrl });
   await context.route('https://chat.deepseek.com/**', (route) => route.fulfill({ contentType: 'text/html', body: sourceHtml }));
   const errors = [];
-  async function chat(name) {
+  async function chat(name, connection = 'CONNECTED') {
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
     await page.goto('https://chat.deepseek.com/a/chat/s/store-' + name);
-    await expect(page.locator('#dshpro-connection')).toHaveText('CONNECTED');
+    await expect(page.locator('#dshpro-connection')).toHaveText(connection);
     // Constrain only the demo host canvas. The production panel keeps its own
     // styles and scrolling; long fixture transcripts cannot shift a capture.
     await page.addStyleTag({ content: 'html,body{margin:0;width:100%;height:100%;overflow:hidden}' });
     return page;
+  }
+  async function framePanelSection(page, selector) {
+    await page.locator(selector).evaluate((section) => {
+      const body = section.closest('.dshpro-body');
+      body.scrollTop += section.getBoundingClientRect().top - body.getBoundingClientRect().top - 8;
+    });
   }
   async function screenshot(page, name, number, title, copy, bullets, wide = false) {
     await page.evaluate(({ number, title, copy, bullets, wide, inlineMark }) => {
@@ -113,12 +119,18 @@ try {
   ]);
   await submit(taskPage, 'Change the greeting to Welcome and run its check.');
   await complete(taskPage, worker, 30000);
+  await framePanelSection(taskPage, '.dshpro-history');
+  await taskPage.locator('#dshpro-timeline').evaluate((timeline) => {
+    const lastTool = [...timeline.querySelectorAll('.dshpro-event-tool')].at(-1);
+    timeline.scrollTop += lastTool.getBoundingClientRect().top - timeline.getBoundingClientRect().top - 4;
+  });
   await screenshot(taskPage, '01-local-workspace.jpg', '01', 'Give your chat<br>a local workspace.', 'Turn a coding conversation into focused work on your project.', ['Read, search, write, and edit files', 'Run checks and inspect tool results', 'Keep progress beside the conversation']);
 
   await taskPage.locator('#dshpro-history-size').click();
   await taskPage.locator('#dshpro-file-changes > summary').click();
   await taskPage.locator('#dshpro-file-changes button').first().click();
   await expect(taskPage.locator('.dshpro-file-diff[open]')).toBeVisible();
+  await framePanelSection(taskPage, '.dshpro-history');
   await screenshot(taskPage, '02-review-file-diffs.jpg', '02', 'See the change.<br>Check the result.', 'Follow each tool step, then inspect the recorded file diff.', ['Readable explanations for each step', 'Before-and-after file changes', 'Command output when you need it'], true);
   await taskPage.locator('#dshpro-history-size').click();
 
@@ -126,13 +138,14 @@ try {
   await queue(taskPage, [tool('dsh_read', { path: 'README.md' }, 'Reading the README before proposing a change.'), 'DSH:DONE:Read the README. No files changed.']);
   await submit(taskPage, 'Read the README before proposing a change.');
   await expect(taskPage.getByRole('alertdialog')).toBeVisible();
-  await taskPage.locator('#dshpro-confirm').scrollIntoViewIfNeeded();
+  await taskPage.locator('.dshpro-body').evaluate((body) => { body.scrollTop = 0; });
   await screenshot(taskPage, '03-permission-controls.jpg', '03', 'You decide<br>what runs.', 'Choose how much approval your workflow needs. Your saved mode controls the agent.', ['Ask before every tool', 'Approve important commands', 'Allow once, deny, or stop the task']);
   await taskPage.getByRole('button', { name: 'Allow once', exact: true }).click();
   await complete(taskPage, worker);
   await taskPage.getByLabel('Permissions', { exact: true }).selectOption('important');
 
   const resumePage = await chat('resume');
+  await resumePage.emulateMedia({ colorScheme: 'light' });
   await enable(resumePage);
   await queue(resumePage, [tool('dsh_read', { path: 'README.md' }, 'Reading the project overview.'), { hold: true, partial: 'Working on the next step...' }]);
   await submit(resumePage, 'Inspect this project and suggest a focused next step.');
@@ -141,14 +154,18 @@ try {
   await expect(resumePage.locator('#dshpro-resume')).toBeVisible();
   await screenshot(resumePage, '04-resume-work.jpg', '04', 'Return to<br>unfinished work.', 'Saved conversation checkpoints keep the task available after a reload.', ['Resume is an explicit choice', 'Review recorded tool results', 'Uncertain requests pause for review']);
 
-  const settingsPage = await chat('settings');
+  await taskPage.setViewportSize({ width: 1440, height: 1180 });
+  await taskPage.locator('.dshpro-body').evaluate((body) => { body.scrollTop = 0; });
+  await taskPage.locator('#dshpro-panel').screenshot({ path: 'docs/assets/workspace-panel.png' });
+
+  await worker.evaluate(() => chrome.storage.local.remove(['token', 'baseUrl']));
+  const settingsPage = await chat('settings', 'OFFLINE');
+  await settingsPage.emulateMedia({ colorScheme: 'light' });
   await settingsPage.getByRole('button', { name: 'Settings', exact: true }).click();
   await expect(settingsPage.getByLabel('Bridge token', { exact: true })).toHaveValue('');
+  await expect(settingsPage.getByLabel('Bridge address', { exact: true })).toHaveValue('http://127.0.0.1:8765');
   await screenshot(settingsPage, '05-local-bridge-setup.jpg', '05', 'Pair once.<br>Work locally.', 'Connect the extension to your separately installed bridge on this device.', ['Choose an allowed project folder', 'Paste the local pairing token', 'Test the connection and enable the agent']);
 
-  await taskPage.setViewportSize({ width: 1440, height: 1180 });
-  await taskPage.locator('#dshpro-panel').evaluate((panel) => { panel.querySelector('.dshpro-body').scrollTop = 0; });
-  await taskPage.locator('#dshpro-panel').screenshot({ path: 'docs/assets/workspace-panel.png' });
   if (errors.length) throw new Error('Capture page errors: ' + errors.join('; '));
   await fs.writeFile(path.join(kit, 'screenshots/capture-manifest.json'), JSON.stringify({ extensionVersion: builtManifest.version, captureMethod: 'Playwright loading the actual built MV3 extension; no production panel styles or labels modified. The branded backdrop labels the local fixture and example data.', screenshots: captures }, null, 2) + '\n');
 } finally {

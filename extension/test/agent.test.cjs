@@ -410,6 +410,40 @@ test('malformed, incomplete, unknown, and excessive calls are explicit failures'
   assert.doesNotMatch(rejected.errors[0].message, /Too many calls/);
 });
 
+test('unfinished JSON headers stay rejected even when the closing DSH marker is present', () => {
+  const command = String.raw`dir /s /b src\main\java\com\example\taskmanager`;
+  const header = JSON.stringify({ tool: 'dsh_bash', args: { command } });
+  for (const partial of [header.slice(0, -1), header.slice(0, -2), header.slice(0, -3)]) {
+    const parsed = protocol.parse(protocol.OPEN + partial + protocol.CLOSE);
+    assert.equal(parsed.calls.length, 0);
+    assert.equal(parsed.errors[0].code, 'E_INCOMPLETE_TOOL_JSON');
+    assert.equal(parsed.errors[0].raw, partial);
+  }
+  const malformed = protocol.parse(protocol.OPEN + '{"tool":"dsh_bash","args":{"command":BROKEN}}' + protocol.CLOSE);
+  assert.equal(malformed.calls.length, 0);
+  assert.notEqual(malformed.errors[0].code, 'E_INCOMPLETE_TOOL_JSON');
+});
+
+test('missing outer JSON brace recovers with a complete raw command example and never executes the fragment', async () => {
+  const command = String.raw`dir /s /b src\main\java\com\example\taskmanager`;
+  const incomplete = protocol.OPEN + JSON.stringify({ tool: 'dsh_bash', args: { command } }).slice(0, -1) + protocol.CLOSE;
+  const corrected = ['```text', protocol.OPEN, '{"tool":"dsh_bash","args":{}}', '\u27e6DSH:ARG:command\u27e7', command, '\u27e6/DSH:ARG:command\u27e7', protocol.CLOSE, '```'].join('\n');
+  const h = contentHarness([call('dsh_read', { path: 'already-read.txt' }), incomplete, corrected, 'Inspected the project.']);
+  await h.startRun({ task: 'Inspect the Java project' });
+  assert.equal(h.saved().stage, 'completed');
+  assert.deepEqual(h.requests.map((request) => request.body.tool), ['dsh_read', 'dsh_bash']);
+  assert.equal(h.requests[1].body.args.command, command);
+  const recovery = h.saved().conversationHistory.find((entry) => entry.kind === 'parse-error').content;
+  assert.match(recovery, /Your JSON header was incomplete/);
+  assert.match(recovery, /including the outer tool object/);
+  assert.match(recovery, /do not send only its missing suffix/);
+  assert.match(recovery, /Windows backslashes and quotes literal/);
+  assert.equal(protocol.parse(recovery).errors.length, 0);
+  assert.equal(protocol.parse(recovery).calls[0].tool, 'dsh_bash');
+  assert.equal(h.saved().conversationHistory.find((entry) => entry.parseErrors?.length).raw, incomplete);
+  assert.equal(h.saved().retryCount, 0);
+});
+
 test('five valid read calls recover as a limit error without executing any rejected calls', async () => {
   const paths = ['Notification.java', 'NotificationEmailService.java', 'NotificationSmsService.java', 'DiscountPercentageStrategy.java', 'DiscountNoDiscountStrategy.java']
     .map((file) => 'demo14/src/main/java/com/eduStream/service/' + file);
@@ -469,6 +503,30 @@ test('command failures followed by DSML recover without executing or repairing t
   assert.match(h.sent[3], /unsupported native DSML/);
   assert.match(h.sent[3], /For commands use dsh_bash, not bash/);
   assert.match(h.sent[3], /Do not translate or execute the damaged DSML parameter text automatically/);
+});
+
+test('offline Maven failure and two truncated replies preserve the failure and execute only the corrected online command', async () => {
+  const partial = 'The offline build fails only because the new artifact versions aren\'t in the local Maven cache. Let me retry with network access enabled so they can be downloaded.\n\ntext\n\n\u27e6DS';
+  const incomplete = protocol.OPEN + '{"tool":"dsh_bash","args":{"command":"mvn -q compile"}}';
+  const command = 'mvn -q compile';
+  const corrected = ['```text', protocol.OPEN, '{"tool":"dsh_bash","args":{}}', '\u27e6DSH:ARG:command\u27e7', command, '\u27e6/DSH:ARG:command\u27e7', protocol.CLOSE, '```'].join('\n');
+  const h = contentHarness([call('dsh_bash', { command: 'mvn -o -q compile', timeoutMs: 180000 }), partial, incomplete, corrected, 'Compilation completed.']);
+  const commands = [];
+  const stdout = 'Cannot access local-maven-mirror in offline mode and the artifact has not been downloaded from it before.';
+  h.setBridge(async (method, route, body) => {
+    commands.push(body.args.command);
+    return body.args.command.includes(' -o ') ?
+      { status: 422, json: { ok: false, error: { code: 'E_COMMAND_FAILED', message: 'Command exited with code 1', extra: { stdout, exitCode: 1 } } } } :
+      { status: 200, json: { ok: true, data: { stdout: '', exitCode: 0 } } };
+  });
+  await h.startRun({ task: 'Compile the task manager' });
+  assert.equal(h.saved().stage, 'completed');
+  assert.deepEqual(commands, ['mvn -o -q compile', command]);
+  assert.deepEqual(h.saved().conversationHistory.filter((entry) => entry.kind === 'parse-error').map((entry) => entry.retryCount), [1, 2]);
+  assert.ok(h.sent[3].includes(stdout));
+  assert.match(h.sent[3], /Never replay successful tools/);
+  assert.deepEqual(h.saved().conversationHistory.filter((entry) => entry.parseErrors?.length).map((entry) => entry.raw), [partial, incomplete]);
+  assert.equal(h.saved().retryCount, 0);
 });
 
 test('repeated native markup pauses instead of silently completing, and legacy completion can be resumed', async () => {
@@ -944,15 +1002,18 @@ test('recovery excerpts are bounded while the exact truncated response remains s
 });
 
 test('an incomplete capture after rendering grace requests a complete block and records its provenance', async () => {
-  const completion = { incompleteAfterGrace: true, capturedAt: '2026-10-24T10:00:00Z', messageKey: 'assistant-2', chars: 17, source: 'div.message', domStableMs: 2000 };
+  const completion = { incompleteAfterGrace: true, capturedAt: '2026-10-24T10:00:00Z', messageKey: 'assistant-2', chars: 17, source: 'div.message', domStableMs: 2000, capture: { domChars: 23, preCountBefore: 1, preCharsBefore: 17, preCountAfter: 1, preCharsAfter: 17, removedNodes: 1, removedChars: 6, preservedCodeControls: 0 } };
   const h = contentHarness(['⟦DSH⟧{"tool":"d', call('dsh_tree', { path: 'dragon-market', depth: 2 }), 'Located.'], { completion });
   await h.startRun({ task: 'Locate the local repository' });
   assert.equal(h.saved().stage, 'completed');
   assert.equal(h.requests.length, 1);
-  assert.match(h.sent[1], /DeepSeek stopped rendering this reply before the tool block was complete/);
+  assert.match(h.sent[1], /incomplete tool block after the rendering grace period/);
+  assert.match(h.sent[1], /does not establish whether generation or rendering caused/);
   assert.match(h.sent[1], /continue with one complete tool block/);
   assert.match(h.sent[1], /split it into hash-checked chunks and verify each chunk/);
   assert.match(h.nodes.get('dshpro-parser-error').textContent, /assistant-2; 17 characters from div.message/);
+  assert.ok(h.nodes.get('dshpro-parser-error').textContent.includes('DOM capture diagnostics: ' + JSON.stringify(completion.capture)));
+  assert.match(h.nodes.get('dshpro-log').textContent, /DOM capture diagnostics:/);
   assert.deepEqual(h.saved().conversationHistory.find((entry) => entry.role === 'assistant').completion, completion);
 });
 

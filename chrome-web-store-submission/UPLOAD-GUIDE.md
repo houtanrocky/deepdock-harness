@@ -1,6 +1,11 @@
 # Chrome Web Store upload fields
 
-Use these values in the Store listing tab. The title and summary come from the extension package; upload the new version 0.2.3 package to get the blue whale icon.
+Use these values for the DeepDock Harness 0.2.4 update.
+
+1. Attach `DeepDock-Harness-Bridge-Setup-0.2.2-x64.exe` and `deepdock-harness-0.2.4-chrome.zip` to the GitHub release tagged `v0.2.4`, then publish the updated project website. Open its bridge download link to check that it serves the new installer.
+2. Open the existing DeepDock Harness item in the Chrome Web Store Developer Dashboard. In **Package**, choose **Upload new package** and select [the 0.2.4 extension ZIP](extension/deepdock-harness-0.2.4-chrome.zip).
+3. In **Store listing**, paste [description.txt](description.txt) and replace the five screenshots in the order below. Use the existing icon and promotional artwork if it is already present.
+4. Review the existing privacy answers against [PRIVACY-ANSWERS.md](PRIVACY-ANSWERS.md), then choose **Submit for review**. The dashboard lets you choose automatic or deferred publishing.
 
 | Dashboard field | Value or file |
 | --- | --- |
@@ -33,7 +38,7 @@ Preview the complete artwork in [asset-preview.html](asset-preview.html). Machin
 
 ## Package and remaining dashboard fields
 
-Upload `extension/deepdock-harness-0.2.3-chrome.zip` as the extension package. The store-assets ZIP is an artwork bundle to extract locally; it is not the extension package. The companion bridge installer is a separate user download.
+Upload `extension/deepdock-harness-0.2.4-chrome.zip` in the dashboard’s Package tab. Extract the store-assets ZIP locally to use its artwork. The Windows companion is a separate GitHub release asset.
 
 Use the public privacy URL `https://houtanrocky.github.io/deepdock-harness/privacy.html`. The single-purpose statement, permission explanations, and data-use details remain in [store-listing.md](store-listing.md), [permissions.md](permissions.md), and [data-use-disclosure.md](data-use-disclosure.md).
 
@@ -41,4 +46,4 @@ For the Privacy tab, use [PRIVACY-ANSWERS.md](PRIVACY-ANSWERS.md). It includes t
 
 The optional video is intentionally empty. Official URL ownership and the dashboard's privacy certifications still depend on your publisher account; preparing files does not submit or certify the listing.
 
-Artwork references: [Chrome image requirements](https://developer.chrome.com/docs/webstore/images) and [listing guidance](https://developer.chrome.com/docs/webstore/best-listing).
+[Chrome Web Store update steps](https://developer.chrome.com/docs/webstore/update) · [Chrome image requirements](https://developer.chrome.com/docs/webstore/images)

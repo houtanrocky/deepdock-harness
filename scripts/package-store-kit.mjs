@@ -15,6 +15,10 @@ if (manifest.description.length > 132 || description.length > 16000) throw new E
 const screenshots = [
   '01-local-workspace.jpg', '02-review-file-diffs.jpg', '03-permission-controls.jpg', '04-resume-work.jpg', '05-local-bridge-setup.jpg',
 ].map((name) => 'screenshots/' + name);
+const captures = JSON.parse(await fs.readFile(kit + '/screenshots/capture-manifest.json', 'utf8'));
+if (captures.extensionVersion !== manifest.version || screenshots.some((file, index) => captures.screenshots?.[index]?.file !== file)) {
+  throw new Error('Capture the screenshots for this extension version before packaging the store kit.');
+}
 const fields = {
   version: manifest.version,
   title: manifest.name,

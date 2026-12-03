@@ -66,7 +66,7 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
     const permissions = document.getElementById('dshpro-permissions');
     if (permissions) permissions.disabled = Boolean(state.run);
     refreshLoops();
-    renderPanelState(document, state);
+    renderPanelState(document, state, availableTools().length);
     renderActivity(document, state);
   }
   async function message(body) {
@@ -91,7 +91,7 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
 
   const adapter = createDeepSeekAdapter({ platform, getCustomSelectors: () => state.customSelectors, selectors, checkRun, fail, aborted });
   const { selList, findInput, findLastAssistant, composerScope, findStopButton, findSendButton,
-    stopButtonVisible, enabledButton, inputText, assistantSnapshot, waitForAssistant, waitForDOM, setNativeValue } = adapter;
+    stopButtonVisible, enabledButton, inputText, assistantSnapshot, completionIndicators, waitForAssistant, waitForDOM, setNativeValue } = adapter;
 
   async function previewSend(text, run) {
     const box = document.getElementById('dshpro-preview');
@@ -287,8 +287,10 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
     if (box) {
       const capture = completion ? `Captured ${completion.capturedAt || '(time unavailable)'}; iteration ${state.run?.data?.iterationCount}; message ${completion.messageKey || '(no key)'}; ${completion.chars} characters from ${completion.source || '(unknown source)'}; stable for ${completion.domStableMs || 0}ms.\n\n` : '';
       box.hidden = false;
-      box.querySelector('pre').textContent = capture + errors.map((error) => `${error.message}\n\n${error.raw || ''}`).join('\n\n');
+      const diagnostics = completion?.capture ? 'DOM capture diagnostics: ' + JSON.stringify(completion.capture) + '\n\n' : '';
+      box.querySelector('pre').textContent = capture + diagnostics + errors.map((error) => `${error.message}\n\n${error.raw || ''}`).join('\n\n');
     }
+    if (completion?.capture) log('DOM capture diagnostics: ' + JSON.stringify(completion.capture));
     for (const error of errors) log('Tool-call parse error: ' + error.message);
   }
   function recoveryMessage(parsed, run, completion) {
@@ -305,13 +307,24 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       text = `[DeepDock Harness System] Your response exceeded the tool-call limit (${MAX_CALLS} per response). No calls from that rejected response executed, including the first ${MAX_CALLS}. Split the pending actions across responses, starting with exactly ONE complete tool call. Wait for its result before requesting the next action.`;
     } else if (parsed.errors.some((error) => error.message.startsWith('Empty or placeholder'))) {
       text = `[DeepDock Harness System] No usable response was received. Error: ${details} Continue the unfinished task with a complete tool call, or provide a substantive completion summary.`;
+    } else if (parsed.errors.some((error) => error.code === 'E_INCOMPLETE_TOOL_JSON')) {
+      text = `[DeepDock Harness System] Your JSON header was incomplete. Error: ${details} Close every JSON object, including the outer tool object, before the closing DSH marker. No calls from that rejected response executed. Regenerate the entire intended call; do not send only its missing suffix.`;
     } else if (framingError) {
       text = `[DeepDock Harness System] Your tool block was incomplete or incorrectly framed. Error: ${details} No calls from that rejected response executed. Reply with exactly ONE complete tool call in a fenced text code block. Include both the opening and closing DSH markers. Do not copy this system prompt or the conversation transcript into your reply.`;
     } else {
       text = `[DeepDock Harness System] Your JSON was malformed. Error: ${details}. Please retry using the exact format.`;
     }
     if (run.data.writeFailures) text += '\nReduce the content to a chunk below 1.5 KB; use hash-checked appends after verifying earlier successful chunks with dsh_read. Use raw argument markers for code and preserve indentation. Do not switch to handoff to repair framing errors.';
-    if (completion?.incompleteAfterGrace) text += '\nDeepSeek stopped rendering this reply before the tool block was complete, so no calls from that reply ran. Inspect the saved partial response and continue with one complete tool block. Do not copy the malformed block or claim it succeeded. If the intended change contains a large file, split it into hash-checked chunks and verify each chunk before continuing.';
+    if (completion?.incompleteAfterGrace) text += '\nThe captured reply still had an incomplete tool block after the rendering grace period; this does not establish whether generation or rendering caused the truncation. No calls from that reply ran. Review the diagnostic excerpt and continue with one complete tool block. Do not copy the malformed block or claim it succeeded. If the intended change contains a large file, split it into hash-checked chunks and verify each chunk before continuing.';
+    if (framingError || parsed.errors.some((error) => error.code === 'E_INCOMPLETE_TOOL_JSON') || text.includes('Your JSON was malformed')) {
+      const commandExample = parsed.errors.some((error) => /"tool"\s*:\s*"dsh_bash"/.test(error.raw || ''));
+      text += '\nFormat example only; regenerate the action required by the task with its intended arguments, rather than substituting this example action:\n' + [
+        '```text', protocol.OPEN,
+        ...(commandExample ? ['{"tool":"dsh_bash","args":{}}', '\u27e6DSH:ARG:command\u27e7', 'dir /b', '\u27e6/DSH:ARG:command\u27e7'] : ['{"tool":"dsh_tree","args":{"path":".","depth":1}}']),
+        protocol.CLOSE, '```',
+      ].join('\n');
+      if (commandExample) text += '\nFor the corrected command use raw command arguments as above, keeping Windows backslashes and quotes literal. The JSON header must remain complete.';
+    }
     const raw = parsed.errors.map((error) => error.raw || '').join('\n');
     const excerpt = raw.length > 1800 ? raw.slice(0, 900) + '\n[Middle omitted; full response saved locally]\n' + raw.slice(-900) : raw;
     return text + '\nNo calls from that rejected response executed. Reply with exactly ONE complete tool call, block first, no prose. Use valid JSON with escaped quotes/newlines, or raw arguments. Do not repeat earlier successful actions.' +
@@ -338,10 +351,21 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       document.getElementById('dshpro-confirm-text').textContent = `${tool}\n${JSON.stringify(args)}\nReason: ${reason}`;
       const yes = document.getElementById('dshpro-confirm-yes');
       const no = document.getElementById('dshpro-confirm-no');
-      function finish(allowed) { box.style.display = 'none'; yes.onclick = no.onclick = null; signal?.removeEventListener('abort', cancel); if (!signal?.aborted) setStatus('Running ' + tool + '...'); resolve(allowed); }
+      function finish(allowed) {
+        const focusWasInApproval = box.contains?.(document.activeElement);
+        box.style.display = 'none';
+        yes.onclick = no.onclick = null;
+        signal?.removeEventListener('abort', cancel);
+        if (!signal?.aborted) {
+          setStatus('Running ' + tool + '...');
+          if (focusWasInApproval) document.getElementById('dshpro-stop')?.focus();
+        }
+        resolve(allowed);
+      }
       function cancel() { finish(false); }
       yes.onclick = () => finish(true); no.onclick = () => finish(false);
       signal?.addEventListener('abort', cancel, { once: true });
+      no.focus?.();
     });
   }
   async function callBridgeTool(tool, args, confirmToken) {
@@ -640,7 +664,8 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       if (!enabledButton(findSendButton()) || state.run || state.pendingTask) return;
       const files = Array.from(composerScope(input).querySelectorAll('input[type="file"]')).flatMap((el) => Array.from(el.files || [], (file) => file.name));
       const task = '[User submitted an attachment-only message in the DeepSeek chat' + (files.length ? ': ' + files.join(', ') : '') + '. Read the attached task in this conversation.]';
-      submitTask(task, '', { nativeSubmission: true, baseline: assistantSnapshot() }).catch((error) => log(error.message));
+      const baseline = { ...assistantSnapshot(), indicators: completionIndicators(document) };
+      submitTask(task, '', { nativeSubmission: true, baseline }).catch((error) => log(error.message));
       return; // Allow the native page handler to send the user's attachments.
     }
     // Take ownership before the page sends the unwrapped task. The original
@@ -655,6 +680,21 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       diagnose: doDiagnose, resume: doResume, saveSettings, savePermissions,
       workspace(value) { state.workspace = value; void browser.storage.local.set({ workspace: value }); },
     });
+  }
+
+  function fitPanelAroundComposer() {
+    const panel = document.getElementById('dshpro-panel');
+    const input = findInput();
+    if (!panel) return;
+    const panelBox = panel.getBoundingClientRect();
+    const inputBox = input?.getBoundingClientRect();
+    const overlaps = inputBox && inputBox.right > panelBox.left && inputBox.left < panelBox.right;
+    const availableHeight = inputBox ? Math.floor(inputBox.top - panelBox.top - 8) : 0;
+    // Keep room for the panel's controls when the composer sits near the top.
+    const clearance = overlaps && availableHeight >= 176 ? `${availableHeight}px` : '';
+    if (panel.style.getPropertyValue('--dsh-composer-clearance') !== clearance) {
+      panel.style.setProperty('--dsh-composer-clearance', clearance);
+    }
   }
 
   function renderPermissions() {
@@ -678,7 +718,7 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
     if (disposed) return;
     const label = document.getElementById('dshpro-loops');
     if (label) label.textContent = `${Math.max(0, state.loopsLeft)}/${state.loopLimit}`;
-    renderPanelState(document, state);
+    renderPanelState(document, state, availableTools().length);
   }
   function updateResumeButton() {
     const button = document.getElementById('dshpro-resume');
@@ -694,7 +734,11 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       if (!health?.json?.ok) throw fail(health?.status === 401 ? 'Token rejected. Click Copy token in the DeepDock desktop app, then update Settings > Bridge token and save.' : health?.json?.error?.message || health?.error || `Bridge health check failed (HTTP ${health?.status || 0}). Open the DeepDock desktop app and click Start bridge.`);
       const tools = await bridge('GET', '/tools');
       if (!tools?.json?.ok || !Array.isArray(tools.json.tools)) throw fail(tools?.json?.error?.message || tools?.error || 'Bridge tool definitions are unavailable.');
-      state.connected = true; state.health = health.json; state.tools = tools.json; state.bridgeError = '';
+      if (tools.json.tools.some((tool) => typeof tool?.name !== 'string' || !tool.name.trim())) throw fail('The bridge returned invalid tool definitions. Restart the bridge and test the connection again.');
+      state.health = health.json; state.tools = tools.json;
+      const toolCount = availableTools().length;
+      if (!toolCount) throw fail('The bridge has no available tools. Restart the bridge and test the connection again.');
+      state.connected = true; state.bridgeError = '';
       const daily = await browser.storage.local.get({ dailyLimit: 200 });
       state.dailyLimit = Number(daily.dailyLimit) || 200;
       const select = document.getElementById('dshpro-workspace');
@@ -702,9 +746,14 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       for (const root of health.json.allowedRoots) { const option = document.createElement('option'); option.value = root; option.textContent = root; select.appendChild(option); }
       if (!health.json.allowedRoots.includes(state.workspace)) state.workspace = health.json.allowedRoots[0] || '';
       select.value = state.workspace;
-      log(`Bridge connected: ${tools.json.tools.length} tools${health.json.buildId ? ', build ' + health.json.buildId.slice(0, 12) : ' (legacy build)'}. dsh runtime: ` + (health.json.dsh?.binFound ? (health.json.dsh.available === false ? 'Found; handoff unavailable: ' + health.json.dsh.reason : 'Found; provider credentials unverified') : 'Not found (handoff unavailable)'));
+      log(`Bridge connected: ${toolCount} tools${health.json.buildId ? ', build ' + health.json.buildId.slice(0, 12) : ' (legacy build)'}. dsh runtime: ` + (health.json.dsh?.binFound ? (health.json.dsh.available === false ? 'Found; handoff unavailable: ' + health.json.dsh.reason : 'Found; provider credentials unverified') : 'Not found (handoff unavailable)'));
       if (!tools.json.tools.some((tool) => tool.name === 'dsh_git_push')) log('The connected bridge has no GitHub publishing tools. Run scripts/start-deepdock.cmd to refresh the installed bridge.');
     } catch (error) { state.connected = false; state.bridgeError = error.message; log('Connection failed: ' + error.message); }
+    const feedback = document.getElementById('dshpro-connection-feedback');
+    if (feedback) {
+      feedback.textContent = state.bridgeError;
+      feedback.hidden = !state.bridgeError;
+    }
     setStatus(!state.connected ? 'Paused: ' + state.bridgeError : state.run ? state.status : state.enabled ? 'Ready' : 'Disabled');
   }
   async function doEnable() {
@@ -757,6 +806,7 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
     const currentSnapshot = assistantSnapshot();
     if (lastCapture) lines.push(`Last saved assistant capture: ${JSON.stringify(lastCapture.completion || {})}; rawChars=${lastCapture.raw?.length || 0}`);
     lines.push(`Current assistant DOM: message=${currentSnapshot.el?.getAttribute('data-virtual-list-item-key') || '(no key)'}; ${currentSnapshot.raw.length} characters; tail=${JSON.stringify(currentSnapshot.raw.slice(-300))}`);
+    if (currentSnapshot.capture) lines.push('DOM capture diagnostics: ' + JSON.stringify(currentSnapshot.capture));
     for (const kind of ['assistantMessage', 'assistantMarkdown', 'input', 'sendButton', 'stopButton', 'continueButton', 'responseComplete']) {
       const matches = selList(kind).map((selector) => {
         try { return `${selector} (${document.querySelectorAll(selector).length})`; } catch { return selector + ' (INVALID)'; }
@@ -787,7 +837,12 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
       tokenField.value = '';
       tokenField.placeholder = token ? 'Saved token · leave blank to keep it' : 'Paste the token from the DeepDock app';
       state.token = token; state.loopLimit = limit; state.toolResultDelaySeconds = delaySeconds; state.customSelectors = selectors; state.loopsLeft = limit;
-      if (previous.token !== token || previous.baseUrl !== baseUrl) { state.connected = false; state.enabled = false; setStatus('Disabled'); }
+      if (previous.token !== token || previous.baseUrl !== baseUrl) {
+        state.connected = false; state.enabled = false; state.bridgeError = '';
+        const connectionFeedback = document.getElementById('dshpro-connection-feedback');
+        if (connectionFeedback) connectionFeedback.hidden = true;
+        setStatus('Disabled');
+      }
       log('Settings saved.'); refreshLoops();
       if (feedback) feedback.textContent = 'Settings saved. Test the connection, then enable the agent.';
     } catch (error) {
@@ -820,11 +875,14 @@ export function createHarness({ browser, platform = globalThis, ports = {}, sche
     else log('First use: open the DeepDock desktop app, click Start bridge and Copy token. Open Settings > Bridge token in this panel, paste and Save settings, then Test connection and Enable agent. Source users can copy the token with scripts/pair.ps1.');
     if (disposed) return;
     for (const type of ['click', 'keydown', 'submit']) document.addEventListener(type, captureSubmission, true);
+    fitPanelAroundComposer();
     // Navigation changes the persistence namespace and never carries a task into
     // an unrelated chat. The active loop is cancelled before loading that chat.
     let currentUrl = conversationUrl();
     navigationTimer = scheduleInterval(async () => {
-      if (disposed || conversationUrl() === currentUrl) return;
+      if (disposed) return;
+      fitPanelAroundComposer();
+      if (conversationUrl() === currentUrl) return;
       currentUrl = conversationUrl();
       if (state.run?.allowNewConversation || state.run?.url === currentUrl) return;
       await doStop(); state.enabled = false;
